@@ -10,8 +10,12 @@ class Settings(BaseSettings):
     app_env: str = "local"
     internal_api_key: str = "local-internal-key"   # Spring 과 같은 값 (backend .env 의 INTERNAL_API_KEY)
     ddip_base_url: str = "http://localhost:8081"   # customer-server 주소 (내부 API 호출용)
-    llm_api_key: str = ""                          # 비어 있으면 LLM 없이 규칙만으로 동작
-    llm_timeout_seconds: float = 2.0
+
+    # 음성 주문 에이전트 LLM (Gemini). 키가 비어 있으면 LLM 없이 규칙만으로 동작
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"         # 모델 이름은 자주 바뀌어서 .env 로 바꿀 수 있게
+    llm_timeout_seconds: float = 10.0              # 이보다 오래 걸리면 규칙으로 대체
+    llm_max_tool_calls: int = 8                    # 에이전트가 도구를 부를 수 있는 최대 횟수 (무한 반복 방지)
 
 
 # 설정은 한 번만 읽어서 계속 재사용
