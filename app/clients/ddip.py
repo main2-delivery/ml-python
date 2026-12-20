@@ -3,7 +3,7 @@ import httpx
 from app.core.config import get_settings
 
 
-# customer-server 내부 API 호출 (가게 후보·메뉴판). DB 에 직접 붙지 않고 이 API 로만 읽음
+# customer-server 내부 API 호출. DB 에 직접 붙지 않고 이 API 로만 읽음
 class DdipClient:
     def __init__(self) -> None:
         settings = get_settings()
@@ -16,14 +16,19 @@ class DdipClient:
     async def close(self) -> None:
         await self._client.aclose()
 
-    # 내 기본 주소로 배달 가능한 가게 (Spring 쪽 API 는 다음 단계에서 만듦)
-    async def deliverable_stores(self, user_id: int) -> list[dict]:
-        res = await self._client.get("/internal/voice/stores", params={"userId": user_id})
-        res.raise_for_status()
-        return res.json()["data"]
-
-    # 가게 메뉴판
+    # 가게 메뉴판 (주문 가능한 메뉴만) → [{"menuId", "menuName", ...}]
     async def store_menus(self, store_id: int) -> list[dict]:
         res = await self._client.get(f"/internal/voice/stores/{store_id}/menus")
         res.raise_for_status()
         return res.json()["data"]
+
+
+_client: DdipClient | None = None
+
+
+# 앱 전체에서 하나만 씀 (연결 재사용)
+def get_ddip_client() -> DdipClient:
+    global _client
+    if _client is None:
+        _client = DdipClient()
+    return _client

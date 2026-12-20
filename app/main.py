@@ -1,6 +1,13 @@
+import logging
+
 from fastapi import FastAPI
 
 from app.domains.voice.router import router as voice_router
+
+# 우리 코드(app.*) 로그를 INFO 부터 콘솔에 (에이전트가 어떤 도구를 불렀는지 보려고)
+logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("app").setLevel(logging.INFO)
+
 
 app = FastAPI(title="ddip ml-python", version="0.1.0")
 

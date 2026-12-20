@@ -13,6 +13,7 @@ STORE_GAP = 5.0      # 1등과 2등 가게 점수 차가 이보다 작으면 "�
 MENU_MIN = 60.0      # 메뉴로 인정하는 최소 점수
 
 _SPLIT = re.compile(r"\s*(?:,|그리고\s|이랑\s|랑\s|하고\s)\s*")
+_JOSA = re.compile(r"(에서|에게|으로|에|로|의)$")   # 가게 이름 뒤에 붙는 조사
 _FILLER = re.compile(r"\s*(주문해\s*줘|시켜\s*줘|담아\s*줘|주세요|줘요|줘|좀|요)\s*$")
 
 
@@ -47,11 +48,18 @@ def find_store(text: str, stores: list[dict]) -> tuple[dict | None, bool, str]:
     """말 안에서 가게를 찾음 → (가게, 애매한지, 가게 단어를 뺀 나머지 말)
     가게마다 "말의 단어 중 가장 비슷한 단어"의 점수를 매기고 1등 가게를 고름"""
     words = text.split()
-    if not words:
+    # 가게 이름 후보가 될 단어만: 조사("에서", "에") 떼고, 두 글자 이상, 수량·단위 말은 제외
+    # ("개" 한 글자가 "조개루" 와 90점이 나와서 엉뚱한 가게를 고르던 문제)
+    usable = []
+    for i, w in enumerate(words):
+        core = _JOSA.sub("", w)
+        if len(clean(core)) >= 2 and not clean(extract_quantity(core)[1]) == "":
+            usable.append((i, core))
+    if not usable:
         return None, False, text
     ranked = []                                         # (점수, 단어 위치, 가게)
     for store in stores:
-        best_score, best_idx = max((score(w, store["storeName"]), i) for i, w in enumerate(words))
+        best_score, best_idx = max((score(w, store["storeName"]), i) for i, w in usable)
         ranked.append((best_score, best_idx, store))
     ranked.sort(key=lambda r: -r[0])
 
