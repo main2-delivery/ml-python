@@ -2,6 +2,7 @@
 
 실행 (ml-python 폴더, .venv 켠 상태):  python -m eval.agent_eval
           틀리거나 에러 난 문항만 다시:     python -m eval.agent_eval R01 W03
+          같은 문항을 여러 번 (흔들림 확인): python -m eval.agent_eval S01 R09 --repeat 3
 결과: 화면에 요약 + eval/results/agent_날짜시각.csv (git 에 안 올라감)
 Spring 은 안 켜도 됨: 주문·결제·쿠폰·알림 설정은 agent_cases.json 의 가짜 데이터(시나리오)로 바꿔 끼움
 → 매번 같은 데이터로 평가 (실제 DB 상태가 바뀌어도 점수가 흔들리지 않음)
@@ -100,7 +101,7 @@ async def run_one(case: dict, data: dict):
         out = agent.AgentOut()
         try:
             started = time.perf_counter()
-            await asyncio.wait_for(agent._run_with_retry(0, prompt, out), timeout=40)
+            await asyncio.wait_for(agent._run_with_retry(0, prompt, out, case["q"]), timeout=40)
             ms = (time.perf_counter() - started) * 1000
             if not out.done:
                 return None, ms, "finish 없이 끝남"
@@ -134,9 +135,16 @@ def pct(a: int, b: int) -> str:
 async def main() -> None:
     data = json.loads(CASES.read_text(encoding="utf-8"))
     cases = data["cases"]
-    only = set(sys.argv[1:])                 # python -m eval.agent_eval R01 W03 → 그 문항만 다시
+    args = sys.argv[1:]
+    repeat = 1
+    if "--repeat" in args:                   # python -m eval.agent_eval S01 R09 --repeat 3 → 같은 문항을 3번씩
+        i = args.index("--repeat")
+        repeat = int(args[i + 1])
+        args = args[:i] + args[i + 2:]
+    only = set(args)                         # python -m eval.agent_eval R01 W03 → 그 문항만 다시
     if only:
         cases = [c for c in cases if c["id"] in only]
+    cases = [c for c in cases for _ in range(repeat)]
     rows = []
     for n, case in enumerate(cases, 1):
         resp, ms, err = await run_one(case, data)

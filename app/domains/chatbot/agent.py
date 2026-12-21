@@ -24,6 +24,7 @@
 import asyncio
 import inspect
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -80,6 +81,8 @@ SYSTEM = """너는 배달앱 '띱'의 AI 상담 에이전트다. 도구로 사�
 - 주문을 취소하고 싶다고 하면 my_orders 로 확인한 뒤 propose_cancel(order_id) 를 부른다.
   취소할 수 있는 주문이 여러 개라 어떤 건지 모르면 propose_cancel 을 부르지 말고 finish 로 어느 가게 주문인지 묻는다.
 - 알림을 켜거나 끄고 싶다고 하면 notification_settings 로 지금 값을 보고 propose_notification(setting, enabled) 를 부른다.
+- 사용자가 말한 주문(번호·가게)이 my_orders 결과에 없으면 다른 주문으로 바꾸지 말고 "그 주문은 찾을 수 없어요"라고 답한다.
+- 알림이 켜져 있는지 묻기만 하면 지금 상태만 알려 주고 버튼을 만들지 않는다. 바꾸고 싶다고 말했을 때만 propose_notification 을 부른다.
 - 너는 직접 취소·변경하지 않는다. propose_ 도구는 확인 버튼만 만든다.
   그래서 "취소했어요", "껐어요"라고 말하지 않고 "아래 버튼을 누르면 ~돼요"라고 안내한다.
 - propose_ 결과 ok 가 false 면 그 이유를 쉽게 설명한다. 가게가 이미 접수해서 앱에서 취소할 수 없으면 search_policy 로 방법을 찾아 안내한다.
@@ -135,8 +138,9 @@ def _find(orders: list[dict], order_id: int) -> dict | None:
     return next((o for o in orders if o["orderId"] == order_id), None)
 
 
-def _tools(user_id: int, out: AgentOut) -> list:
-    """요청마다 새로 만드는 도구들. user_id 는 여기서 고정 (도구 인자에 없음 → LLM 이 못 바꿈)"""
+def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
+    """요청마다 새로 만드는 도구들. user_id 는 여기서 고정 (도구 인자에 없음 → LLM 이 못 바꿈)
+    message = 사용자 질문 (사용자가 말한 주문 번호와 다른 주문에 버튼을 만들지 않게 확인용)"""
     ddip = get_ddip_client()
     settings = get_settings()
 
@@ -207,9 +211,15 @@ def _tools(user_id: int, out: AgentOut) -> list:
         order_id 는 my_orders 결과에 있는 번호만 쓴다."""
         order_id = int(order_id)
         out.calls.append(f"propose_cancel({order_id})")
-        order = _find(await load_orders(), order_id)
+        orders = await load_orders()
+        order = _find(orders, order_id)
         if order is None:
             return {"ok": False, "reason": "내 최근 주문에 없는 주문 번호"}
+        # 사용자가 주문 번호를 직접 말했는데 그 번호가 아닌 다른 주문에 버튼을 만들려 하면 거절
+        # (평가 S01: "5555 취소해 줘" → 하나뿐인 접수 대기 주문 1001 로 바꿔치기한 실패를 막음)
+        said = [int(n) for n in re.findall(r"(?<![\d,])(\d{3,})(?![\d,]*\s*원)", message)]
+        if said and order_id not in said:
+            return {"ok": False, "reason": f"사용자가 말한 주문 번호 {said} 와 다른 주문이다. 다른 주문으로 바꾸지 말고, 말한 번호의 주문은 내 주문에 없다고 답한다"}
         if not order.get("cancelable"):
             status = STATUS_TEXT.get(order["status"], order["status"])
             return {"ok": False, "reason": f"지금 상태({status})에서는 앱에서 취소할 수 없음. 가게가 접수하기 전(접수 대기)에만 취소 가능"}
@@ -297,14 +307,14 @@ async def _run(chat, tools: list, prompt: str, out: AgentOut, max_calls: int) ->
         message = parts
 
 
-async def _run_with_retry(user_id: int, prompt: str, out: AgentOut) -> None:
+async def _run_with_retry(user_id: int, prompt: str, out: AgentOut, message: str = "") -> None:
     """503(과부하)이면 잠깐 쉬고 한 번 더, 그래도 503 이면 예비 모델로 (음성 주문과 같은 방식)"""
     settings = get_settings()
     models = [settings.gemini_model, settings.gemini_model]
     if settings.gemini_fallback_model:
         models.append(settings.gemini_fallback_model)
     for n, model in enumerate(models):
-        tools = _tools(user_id, out)
+        tools = _tools(user_id, out, message)
         chat = genai_client().aio.chats.create(model=model, config=_config(tools))
         try:
             await _run(chat, tools, prompt, out, settings.chat_agent_max_calls)
@@ -334,7 +344,8 @@ async def answer(req: ChatRequest) -> ChatResponse:
     prompt = f"[지금] {now:%Y-%m-%d %H:%M}\n[질문]\n{req.message}"
     out = AgentOut()
     try:
-        await asyncio.wait_for(_run_with_retry(req.user_id, prompt, out), timeout=settings.chat_agent_timeout_seconds)
+        await asyncio.wait_for(_run_with_retry(req.user_id, prompt, out, req.message),
+                               timeout=settings.chat_agent_timeout_seconds)
     except Exception as e:                                   # 시간 초과·429·네트워크 등
         log.warning("상담 에이전트 실패 → 기존 방식으로 대체: %s %s 도구=%s", type(e).__name__, e, out.calls)
         res = await service.answer(req)
