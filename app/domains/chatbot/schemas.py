@@ -27,7 +27,20 @@ class ChatRequest(BaseModel):
     orders: list[ChatOrder] = []                        # 진행 중인 내 주문 (최신순, 없으면 빈 목록)
 
 
-# 돌려줄 응답 JSON: {"answer": "...", "sources": [...], "outOfScope": false, "topScore": 0.71}
+# 확인 버튼 하나 (에이전트가 "제안"만 함. 실행은 사용자가 눌렀을 때 앱이 기존 API 로)
+# 예) {"type": "CANCEL_ORDER", "label": "주문 취소하기", "orderId": 99366}
+#     {"type": "UPDATE_NOTIFICATION", "label": "혜택·광고 알림 끄기", "setting": "marketingPush", "enabled": false}
+class ChatAction(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    type: str                      # CANCEL_ORDER / UPDATE_NOTIFICATION
+    label: str                     # 버튼 글자
+    order_id: int | None = None    # CANCEL_ORDER 일 때
+    setting: str | None = None     # UPDATE_NOTIFICATION 일 때 (orderPush / reviewPush / marketingPush / nightPush)
+    enabled: bool | None = None    # 켜기 true / 끄기 false
+
+
+# 돌려줄 응답 JSON: {"answer": "...", "sources": [...], "outOfScope": false, "topScore": 0.71, "action": null, "tools": [...]}
 class ChatResponse(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
@@ -35,6 +48,8 @@ class ChatResponse(BaseModel):
     sources: list[str] = []              # 근거 (예: "리뷰 > 리뷰를 쓸 수 있는 조건", "내 주문 정보")
     out_of_scope: bool = False           # 범위 밖이라 거절했는지
     top_score: float | None = None       # 1등 조각 점수 (기준값 정할 때 보려고)
+    action: ChatAction | None = None     # 확인 버튼 (에이전트가 취소·설정 변경을 제안했을 때만)
+    tools: list[str] = []                # 에이전트가 부른 도구 순서 (발표·디버깅·평가용)
 
 
 # Gemini 가 채워서 돌려줄 형식 (자유 문장 대신 이 모양의 JSON 으로만 답하게 강제)
