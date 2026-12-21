@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     gemini_embed_model: str = "gemini-embedding-001"   # 문장 → 숫자 768개(벡터)로 바꾸는 모델
     chat_top_k: int = 4                                 # 질문과 가장 비슷한 정책 조각 몇 개를 LLM 에 넣을지
     chat_min_score: float = 0.66                        # 1등 조각 점수가 이보다 낮으면 LLM 안 부르고 바로 "범위 밖" (55문항 측정: 범위 안 최저 0.701)
+    chat_agent_enabled: bool = True                     # 상담 에이전트(도구 호출) 사용. False 면 기존 RAG 한 번 답하기
+    chat_agent_max_calls: int = 6                       # 에이전트가 도구를 부를 수 있는 최대 횟수 (무한 반복 방지)
+    chat_agent_timeout_seconds: float = 15.0            # 에이전트 전체 제한 시간 (넘으면 기존 RAG 방식으로 대체, Spring 대기는 20초)
 
 
 # 설정은 한 번만 읽어서 계속 재사용
