@@ -73,6 +73,8 @@ SYSTEM = """너는 배달앱 '띱'의 AI 상담 에이전트다. 도구로 사�
 - 내 쿠폰을 물으면 my_coupons 를 부른다. 쓸 수 있는지는 usable, 최소 주문 금액, 만료일로 답한다.
 - 알림 설정을 물으면 notification_settings 를 부른다.
 - 주문 번호·금액·시간·쿠폰은 도구 결과에 있는 값만 쓴다. 절대 지어내지 않는다.
+- 띱 기능·규칙 질문(별점, 리뷰, 쿠폰, 배달 등)은 답을 안다고 생각해도 반드시 search_policy 로 확인한 뒤 답한다.
+  도구 없이 바로 finish 하는 건 띱과 상관없는 말일 때뿐이다.
 
 바꾸는 요청
 - 주문을 취소하고 싶다고 하면 my_orders 로 확인한 뒤 propose_cancel(order_id) 를 부른다.
@@ -148,6 +150,7 @@ def _tools(user_id: int, out: AgentOut) -> list:
         """띱 이용 방법·정책을 정책 문서에서 찾는다 (취소, 환불, 쿠폰 규칙, 결제, 배달비, 타임딜, 리뷰, 주소, 알림).
         query 는 사용자 질문을 짧은 문장으로 넣는다. 결과의 id 를 finish 의 policy_ids 에 넣는다."""
         out.calls.append(f"search_policy({query})")
+        out.used.add("search_policy")                    # 찾아봤다는 표시 (관련 안내 이름은 실제 쓴 조각만)
         vec = (await embed([query], "RETRIEVAL_QUERY"))[0]
         result = []
         for chunk, score in get_index().search(vec, settings.chat_top_k):
@@ -237,6 +240,9 @@ def _tools(user_id: int, out: AgentOut) -> list:
         out_of_scope 는 띱과 상관없는 질문이거나 도구 어디에도 답이 없을 때 true.
         policy_ids 는 답에 실제로 쓴 search_policy 결과의 id."""
         out.calls.append("finish()")
+        # 범위 안 답인데 도구로 아무것도 확인 안 했으면 받지 않음 → 모델이 먼저 찾아보게 (LLM 자기 지식으로 답하는 것 방지)
+        if not out_of_scope and not out.used:
+            return {"ok": False, "reason": "도구로 확인하지 않은 답이다. search_policy 나 알맞은 조회 도구로 먼저 확인하고 다시 finish 한다"}
         out.done = True
         out.answer = (answer or "").strip()
         out.out_of_scope = bool(out_of_scope)
