@@ -22,6 +22,13 @@ class DdipClient:
         res.raise_for_status()
         return res.json()["data"]
 
+    # 배달 가능한 가게 전체(반경)에서 가게·메뉴 이름으로 찾기 (가까운 순)
+    # → [{"storeId", "storeName", "distanceM", "matchedMenus"}]
+    async def search_nearby(self, user_id: int, query: str) -> list[dict]:
+        res = await self._client.get("/internal/voice/search", params={"userId": user_id, "q": query})
+        res.raise_for_status()
+        return res.json()["data"]
+
 
 _client: DdipClient | None = None
 
