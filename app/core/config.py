@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 10.0              # 이보다 오래 걸리면 규칙으로 대체
     llm_max_tool_calls: int = 8                    # 에이전트가 도구를 부를 수 있는 최대 횟수 (무한 반복 방지)
 
+    # AI 상담 챗봇
+    gemini_embed_model: str = "gemini-embedding-001"   # 문장 → 숫자 768개(벡터)로 바꾸는 모델
+    chat_top_k: int = 4                                 # 질문과 가장 비슷한 정책 조각 몇 개를 LLM 에 넣을지
+    chat_min_score: float = 0.66                        # 1등 조각 점수가 이보다 낮으면 LLM 안 부르고 바로 "범위 밖" (55문항 측정: 범위 안 최저 0.701)
+
 
 # 설정은 한 번만 읽어서 계속 재사용
 @lru_cache
