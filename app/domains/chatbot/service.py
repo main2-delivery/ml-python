@@ -15,7 +15,7 @@ from app.domains.chatbot.schemas import ChatOrder, ChatRequest, ChatResponse, Ll
 
 log = logging.getLogger(__name__)
 
-OUT_OF_SCOPE = "죄송해요, 그 질문은 띱 이용 안내 범위 밖이라 답하기 어려워요. 주문·배달·리뷰·주소·알림에 대해 물어봐 주세요."
+OUT_OF_SCOPE = "그 부분은 제가 도와드리기 어려워요. 띱 이용하시면서 궁금한 점이 있으면 편하게 물어봐 주세요."   # 점수 기준에서 바로 거절할 때 (LLM 안 부름)
 UNAVAILABLE = "지금은 상담을 이용할 수 없어요. 잠시 후 다시 시도해 주세요."
 MY_ORDERS = "내 주문 정보"
 
@@ -38,8 +38,14 @@ SYSTEM = """너는 배달앱 '띱'의 AI 상담 챗봇이다.
   - 주문이 2개 이상이면 가게 이름과 함께 주문마다 모두 알려 준다.
   - [내 주문]에 없는 시간은 지어내지 않는다. 시간이 없으면 상태만 알려 준다.
 - 주문 취소·변경·환불은 직접 해 줄 수 없다. [정책]에 방법이 있으면 그 방법만 안내한다.
-- [정책]과 [내 주문] 어디에도 답이 없으면 out_of_scope 를 true 로 한다.
-- 음식 추천, 잡담, 날씨, 법률·의료, 다른 사람 정보 질문은 out_of_scope 를 true 로 한다.
+- 띱 이용 질문인데 [정책]과 [내 주문] 어디에도 답이 없으면 out_of_scope 를 true 로 하고
+  answer 에 "그 부분은 지금 확인해 드리기 어려워요. 고객센터 전화 상담을 이용해 주세요."라고 쓴다.
+- 음식·메뉴 추천, 잡담, 날씨, 길 안내, 법률·의료, 다른 사람 정보 같은 띱과 상관없는 말은 out_of_scope 를 true 로 한다.
+  이때 answer 는 그 말에 맞춰 한두 문장으로 짧고 자연스럽게 답한다.
+  도와드릴 수 없다는 걸 부드럽게 말하고, 띱 이용 중 궁금한 점을 물어보도록 권한다.
+  이때도 정보·추천·행사·사실은 지어내지 않는다.
+  예) "같이 축구 하러 갈래?" → "저는 함께 갈 수 없어요. 띱 이용하시면서 궁금한 점이 있으면 편하게 물어봐 주세요."
+  예) "오늘 치킨 먹고 싶다" → "메뉴 추천은 도와드리기 어려워요. 주문하시다가 궁금한 점이 생기면 말씀해 주세요."
 - 환불·보상 금액이나 처리를 약속하지 않는다.
 - 존댓말로 3문장 이내로 답한다. 주문이 여러 개면 주문마다 한 줄씩 써도 된다.
 - used_ids 에는 답에 실제로 쓴 정책 조각 id 만 넣는다. [내 주문]을 썼으면 used_my_orders 를 true 로 한다."""
@@ -105,9 +111,9 @@ async def generate(req: ChatRequest, hits: list[tuple[Chunk, float]]) -> ChatRes
     prompt = f"[정책]\n{policy}\n\n[내 주문]\n{_orders_text(req.orders)}\n\n[질문]\n{req.message}"
     result = await asyncio.wait_for(_ask(prompt), timeout=settings.llm_timeout_seconds)
 
-    # 범위 밖이면 LLM 문장 대신 정해진 안내 문구로 통일
+    # 범위 밖이면 LLM 이 질문에 맞춰 쓴 짧은 거절 문장을 그대로 씀 (비어 있으면 기본 문구)
     if result.out_of_scope:
-        return ChatResponse(answer=OUT_OF_SCOPE, out_of_scope=True, top_score=top_score)
+        return ChatResponse(answer=result.answer.strip() or OUT_OF_SCOPE, out_of_scope=True, top_score=top_score)
 
     # LLM 이 말한 id 중 실제로 넣어 준 조각만 근거로 인정 (없는 id 를 지어내도 걸러짐)
     by_id = {c.id: c for c, _ in hits}

@@ -43,3 +43,13 @@ class LlmAnswer(BaseModel):
     used_ids: list[str]      # 답에 실제로 쓴 정책 조각 id (예: ["07_review#1"])
     used_my_orders: bool     # [내 주문] 정보를 답에 썼는지
     out_of_scope: bool       # 정책·내 주문에 근거가 없거나 범위 밖 질문이면 true
+
+
+# 자주 묻는 질문 하나 (정책 문서 조각 하나 = FAQ 하나)
+class FaqItem(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    id: str          # 정책 조각 번호 (예: "02_coupon#2")
+    category: str    # 분류 = 문서 이름 (예: "쿠폰")
+    question: str    # 질문 = 소제목 (예: "쿠폰은 어떤 조건에서 쓸 수 있나요?")
+    answer: str      # 답 = 본문
