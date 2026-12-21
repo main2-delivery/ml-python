@@ -10,7 +10,7 @@ import logging
 from google.genai import errors, types
 
 from app.core.config import get_settings
-from app.domains.chatbot.policy_index import embed, genai_client, get_index
+from app.domains.chatbot.policy_index import Chunk, embed, genai_client, get_index
 from app.domains.chatbot.schemas import ChatOrder, ChatRequest, ChatResponse, LlmAnswer
 
 log = logging.getLogger(__name__)
@@ -89,38 +89,50 @@ async def _ask(prompt: str) -> LlmAnswer:
     raise RuntimeError("unreachable")
 
 
+# 1) 질문 → 벡터 → 비슷한 정책 조각 k개 (점수 높은 순)
+async def retrieve(message: str) -> list[tuple[Chunk, float]]:
+    query_vec = (await embed([message], "RETRIEVAL_QUERY"))[0]
+    return get_index().search(query_vec, get_settings().chat_top_k)
+
+
+# 2) 찾은 조각 + 내 주문으로 Gemini 에게 답 받기 (평가 스크립트도 이 함수를 그대로 씀)
+async def generate(req: ChatRequest, hits: list[tuple[Chunk, float]]) -> ChatResponse:
+    settings = get_settings()
+    top_score = round(hits[0][1], 3)
+
+    # 정책 조각마다 <id> 를 붙여서 어떤 조각을 썼는지 돌려받음
+    policy = "\n\n".join(f"<{c.id}> [{c.doc}] {c.title}\n{c.text}" for c, _ in hits)
+    prompt = f"[정책]\n{policy}\n\n[내 주문]\n{_orders_text(req.orders)}\n\n[질문]\n{req.message}"
+    result = await asyncio.wait_for(_ask(prompt), timeout=settings.llm_timeout_seconds)
+
+    # 범위 밖이면 LLM 문장 대신 정해진 안내 문구로 통일
+    if result.out_of_scope:
+        return ChatResponse(answer=OUT_OF_SCOPE, out_of_scope=True, top_score=top_score)
+
+    # LLM 이 말한 id 중 실제로 넣어 준 조각만 근거로 인정 (없는 id 를 지어내도 걸러짐)
+    by_id = {c.id: c for c, _ in hits}
+    sources = [by_id[i].label() for i in result.used_ids if i in by_id]
+    if result.used_my_orders:
+        sources.append(MY_ORDERS)
+    return ChatResponse(answer=result.answer, sources=sources, top_score=top_score)
+
+
 async def answer(req: ChatRequest) -> ChatResponse:
     settings = get_settings()
     if not settings.gemini_api_key:                          # 키 없으면 동작 불가
         return ChatResponse(answer=UNAVAILABLE)
 
     try:
-        # 1) 질문 → 벡터 → 비슷한 정책 조각 k개
-        query_vec = (await embed([req.message], "RETRIEVAL_QUERY"))[0]
-        hits = get_index().search(query_vec, settings.chat_top_k)
+        hits = await retrieve(req.message)
         top_score = round(hits[0][1], 3)
         log.info("chat user=%s q=%s 주문=%d개 top=%s", req.user_id, req.message, len(req.orders),
                  [(c.id, round(s, 3)) for c, s in hits])
 
-        # 2) 1등 점수가 기준보다 낮으면 LLM 부르지 않고 바로 거절 (돈·시간 아끼고, 지어낼 기회도 없앰)
+        # 1등 점수가 기준보다 낮으면 LLM 부르지 않고 바로 거절 (돈·시간 아끼고, 지어낼 기회도 없앰)
         if top_score < settings.chat_min_score:
             return ChatResponse(answer=OUT_OF_SCOPE, out_of_scope=True, top_score=top_score)
 
-        # 3) Gemini 에 넣을 글 조립: 정책 조각마다 <id> 를 붙여서 어떤 조각을 썼는지 돌려받음
-        policy = "\n\n".join(f"<{c.id}> [{c.doc}] {c.title}\n{c.text}" for c, _ in hits)
-        prompt = f"[정책]\n{policy}\n\n[내 주문]\n{_orders_text(req.orders)}\n\n[질문]\n{req.message}"
-        result = await asyncio.wait_for(_ask(prompt), timeout=settings.llm_timeout_seconds)
-
-        # 4) 범위 밖이면 LLM 문장 대신 정해진 안내 문구로 통일
-        if result.out_of_scope:
-            return ChatResponse(answer=OUT_OF_SCOPE, out_of_scope=True, top_score=top_score)
-
-        # 5) LLM 이 말한 id 중 실제로 넣어 준 조각만 근거로 인정 (없는 id 를 지어내도 걸러짐)
-        by_id = {c.id: c for c, _ in hits}
-        sources = [by_id[i].label() for i in result.used_ids if i in by_id]
-        if result.used_my_orders:
-            sources.append(MY_ORDERS)
-        return ChatResponse(answer=result.answer, sources=sources, top_score=top_score)
+        return await generate(req, hits)
 
     except FileNotFoundError:
         log.error("정책 색인 파일 없음 → python -m app.domains.chatbot.build_index 먼저 실행")
