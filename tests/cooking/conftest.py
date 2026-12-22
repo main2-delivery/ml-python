@@ -19,3 +19,15 @@ def order():
 def payload(order):
     return dict(order_id=85001, store_id=59, mode="normal", source="demo",
                 features=order.iloc[0:1].to_dict("records")[0])
+
+
+@pytest.fixture(autouse=True)
+def isolated_model_store(tmp_path, monkeypatch):
+    # 로컬에서 재학습해 생긴 models/versions 를 테스트가 읽지 않게 (항상 원본 모델로 시작)
+    from app.domains.cooking import router
+    monkeypatch.setenv("COOKING_MODEL_STORE", str(tmp_path / "model_store"))
+    router._load_service.cache_clear()
+    router._load_retrainer.cache_clear()
+    yield
+    router._load_service.cache_clear()
+    router._load_retrainer.cache_clear()
