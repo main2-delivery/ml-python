@@ -1,0 +1,91 @@
+{
+  "model": "hierarchical bayesian regression (MAP + Huber IRLS)",
+  "version": 1,
+  "hyperparameters": {
+    "sigma_k": 0.05,
+    "tau": 0.05,
+    "half_life": 365.0,
+    "z": 1.5
+  },
+  "fixed": {
+    "tol_pct": 0.03,
+    "tol_abs": 1.0,
+    "huber_c": 2.5,
+    "usage_err": 0.02,
+    "count_err": 0.01,
+    "waste_sd": 0.05,
+    "k_min": 0.7,
+    "k_max": 1.5,
+    "scale_floor": 0.3
+  },
+  "selection": {
+    "cost": "놓침 + 망침 + 0.5 × 왕복 (1년 서비스 흐름)",
+    "tuning_sets": [
+      "tune_s1",
+      "tune_s2",
+      "tune_s3",
+      "tune_r4",
+      "tune_c5"
+    ],
+    "validation_sets": [
+      "seed42",
+      "seed7",
+      "seed123",
+      "rough99"
+    ],
+    "test_sets": [
+      "test_s2026",
+      "test_r2027"
+    ],
+    "grid_size": 108,
+    "validation": {
+      "mean": 12.25,
+      "worst": 15.5
+    }
+  },
+  "test": [
+    {
+      "세트": "test_s2026",
+      "제안": 14,
+      "왕복": 0,
+      "놓침": 10,
+      "망침": 0,
+      "비용": 10.0
+    },
+    {
+      "세트": "test_r2027",
+      "제안": 22,
+      "왕복": 4,
+      "놓침": 12,
+      "망침": 4,
+      "비용": 18.0
+    }
+  ],
+  "sd_calibration": {
+    "rows": [
+      {
+        "범위": "±1.0 sd",
+        "기대": 68.3,
+        "전체": 83.5,
+        "로스있는메뉴": 50.0,
+        "로스없는메뉴": 86.2
+      },
+      {
+        "범위": "±1.5 sd",
+        "기대": 86.6,
+        "전체": 92.6,
+        "로스있는메뉴": 60.8,
+        "로스없는메뉴": 95.2
+      },
+      {
+        "범위": "±2.0 sd",
+        "기대": 95.4,
+        "전체": 96.8,
+        "로스있는메뉴": 79.4,
+        "로스없는메뉴": 98.2
+      }
+    ],
+    "bias_all": -0.18,
+    "bias_loss": -1.12
+  }
+}
