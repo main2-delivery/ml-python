@@ -6,3 +6,4 @@ __pycache__/
 .idea/
 .vscode/
 eval/results/
+app/domains/cooking/models/versions/

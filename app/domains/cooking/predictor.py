@@ -27,6 +27,9 @@ class ModelPair:
     version: str
     p50: lgb.Booster
     p75: lgb.Booster
+    # 재학습 보정층 (DUDU-116 07, V30): ((p50 보정, p75 보정), ...) 기존 예측과 실제의 차이를 배운 작은 모델.
+    # 예측 = 원본 예측 + 보정층 합. 원본 트리는 그대로 둔다
+    residuals: tuple = ()
     _lock: Lock = field(default_factory=Lock, init=False, repr=False)
 
     def __post_init__(self):
@@ -37,6 +40,9 @@ class ModelPair:
                 raise ValueError("모델 트리 또는 입력 변수 오류")
         if self.p50.feature_name() != self.p75.feature_name():
             raise ValueError("두 모델의 입력 순서가 다릅니다.")
+        for layer in self.residuals:
+            if len(layer) != 2 or any(m.feature_name() != self.p50.feature_name() for m in layer):
+                raise ValueError("보정층 입력이 원본 모델과 다릅니다.")
 
     @classmethod
     def original(cls, directory=MODEL_DIR):
@@ -52,6 +58,13 @@ class ModelPair:
                 model.predict(inputs, num_threads=1, validate_features=True)
                 for model in (self.p50, self.p75)
             ]
+            for r50, r75 in self.residuals:
+                results[0] = results[0] + r50.predict(inputs, num_threads=1, validate_features=True)
+                results[1] = results[1] + r75.predict(inputs, num_threads=1, validate_features=True)
+        # 보정 뒤 음수는 0, P75 가 P50 보다 작으면 P50 으로 (서비스 계약 유지)
+        if self.residuals:
+            results[0] = np.maximum(results[0], 0)
+            results[1] = np.maximum(results[1], results[0])
         values = np.column_stack(results)
         if values.shape != (len(data), 2) or not np.isfinite(values).all() or (values < 0).any():
             raise ValueError("모델 예측값이 음수이거나 유효하지 않습니다.")
