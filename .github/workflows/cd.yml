@@ -1,0 +1,82 @@
+name: CD
+
+# main에서 CI가 성공하면 배포. Actions 탭에서 수동 실행도 가능
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write # GitHub OIDC 토큰 → AWS 임시 권한 (AWS 키를 저장하지 않음)
+  contents: read
+
+concurrency:
+  group: cd-ml-python
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # 이 레포의 main push로 돈 CI만 배포 (포크 PR 차단)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-northeast-2
+
+      # 서버에서 git으로 그 커밋을 받고 → 패키지 설치 → 재시작 → /health 확인
+      # SSM 명령은 root로 돌아서 git·pip는 ubuntu 계정으로 실행 (파일 주인이 바뀌지 않게)
+      - name: 배포 (SSM)
+        env:
+          INSTANCE_ID: ${{ vars.ML_INSTANCE_ID }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          APP=/home/ubuntu/apps/ml
+          params=$(jq -n --arg app "$APP" --arg sha "$SHA" '{
+            commands: [
+              "set -e",
+              ("sudo -u ubuntu git -C " + $app + " fetch --quiet origin main"),
+              ("sudo -u ubuntu git -C " + $app + " reset --hard " + $sha),
+              ("sudo -u ubuntu " + $app + "/.venv/bin/pip install --quiet -r " + $app + "/requirements.txt"),
+              "systemctl restart ddip-ml",
+              "for i in $(seq 1 30); do sleep 2; if curl -fs http://localhost:8090/health; then echo; echo OK; exit 0; fi; done; journalctl -u ddip-ml -n 50 --no-pager; exit 1"
+            ],
+            executionTimeout: ["600"]
+          }')
+
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "ddip-ml ${SHA:0:7}" \
+            --parameters "$params" \
+            --query Command.CommandId --output text)
+          echo "▶ ${SHA:0:7} → ${INSTANCE_ID} (command ${command_id})"
+
+          # 5초마다 상태 확인, 최대 10분
+          status="Pending"
+          for i in $(seq 1 120); do
+            sleep 5
+            status=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo "Pending")
+            case "$status" in
+              Success|Failed|Cancelled|TimedOut) break ;;
+            esac
+          done
+
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+            --query StandardOutputContent --output text
+          if [ "$status" != "Success" ]; then
+            aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query StandardErrorContent --output text
+            echo "✖ 배포 실패 (${status})"
+            exit 1
+          fi
+          echo "✔ 배포 완료"
