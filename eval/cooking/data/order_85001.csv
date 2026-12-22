@@ -1,0 +1,2 @@
+category_id,menu_count,total_quantity,cooking_order_count,pending_order_count,hour,day_of_week,is_weekend,is_peak_time,recent_order_count_10m,store_median_30,store_p75_30,category_median_100
+6,1,1,0,0,9,0,0,0,0.0,17.85,23.050025,18.34165
