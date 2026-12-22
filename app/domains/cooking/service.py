@@ -40,13 +40,15 @@ def decide(mode, cooking_count, p50, p75, policy=Policy()):
 
 
 class CookingService:
-    def __init__(self, models: ModelManager, history=None, policy=Policy()):
+    # models: 실제 주문 모델, demo: 시연(배속) 주문 모델. 재학습은 각자 따로 (시연 데이터가 실제 모델을 흔들지 않게)
+    def __init__(self, models: ModelManager, history=None, policy=Policy(), demo: ModelManager | None = None):
         self.models = models
+        self.managers = {"real": models, "demo": demo if demo is not None else ModelManager(models.current())}
         self.history = history if history is not None else StoreHistory()
         self.policy = policy
 
     def predict(self, request: PredictRequest):
-        pair = self.models.current()
+        pair = self.managers[request.source].current()
         raw = pair.predict_one(pd.DataFrame([request.features.model_dump()]))
         p50, p75, n = self.history.adjust(request.source, request.store_id, pair.version, raw)
         decision, minutes = decide(request.mode, request.features.cooking_order_count,

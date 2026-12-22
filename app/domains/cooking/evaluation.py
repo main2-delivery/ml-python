@@ -22,6 +22,11 @@ def dataset(events: list[Completion]):
 
 def evaluate(pair, validation):
     frame, actual = dataset(validation)
+    return evaluate_frame(pair, frame, actual)
+
+
+def evaluate_frame(pair, frame, actual):
+    actual = np.asarray(actual, dtype=float)
     predictions = pair.predict(frame)
     # 모델 자체의 성능 비교에는 매장 보정이나 5분 정책을 적용하지 않는다.
     error = actual - predictions[:, 1]
