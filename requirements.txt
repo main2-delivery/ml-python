@@ -9,3 +9,6 @@ pytest==8.*
 numpy>=2
 lightgbm==4.*           # 조리시간 예측 (cooking) - Linux는 libgomp1 필요
 pandas>=2.2,<4          # 조리시간 예측 입력 전처리
+scikit-learn>=1.5,<2    # 이탈 예측 (DUDU-130): 분할·파이프라인·로지스틱·랜덤포레스트·평가지표, joblib
+boto3>=1.40,<2           # 이탈 예측 학습 데이터 CSV (S3, DUDU-130). ML_DATA_STORE=local 이면 안 씀
+moto[s3]>=5,<6           # 테스트용 가짜 S3
