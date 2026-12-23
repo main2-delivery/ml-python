@@ -9,3 +9,4 @@ pytest==8.*
 numpy>=2
 lightgbm==4.*           # 조리시간 예측 (cooking) - Linux는 libgomp1 필요
 pandas>=2.2,<4          # 조리시간 예측 입력 전처리
+holidays==0.111         # 자동 발주 (auto_order) - 한국 공휴일·명절

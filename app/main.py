@@ -28,6 +28,13 @@ try:
 except ImportError as error:
     logger.warning("조리시간 예측(/cooking) 비활성: %s", error)
 
+# 자동 발주 (/auto-order, store-server 만 호출). 조리시간과 같은 이유로 lightgbm·holidays 가 없으면 이 기능만 뺌
+try:
+    from app.domains.auto_order.router import router as auto_order_router
+    app.include_router(auto_order_router)
+except ImportError as error:
+    logger.warning("자동 발주(/auto-order) 비활성: %s", error)
+
 
 # 헬스 체크: 배포·Spring 연결 확인용 (키 없이 열림)
 @app.get("/health")

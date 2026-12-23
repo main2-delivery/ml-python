@@ -1,0 +1,9 @@
+# 자동 발주 실험 노트북 전용 (서비스 requirements.txt 와 별개)
+lightgbm==4.*
+numpy>=2
+pandas>=2.2,<4
+holidays==0.111
+statsmodels==0.15.*
+matplotlib==3.*
+nbclient
+ipykernel
