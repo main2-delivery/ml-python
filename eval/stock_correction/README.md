@@ -15,6 +15,12 @@
 | `intervals.py` | 생성 CSV → 모델 입력 '실사 구간 표' (서비스에서는 store-server 가 할 일) |
 | `fixtures/` | 시험 세트(2벌 × 시나리오 7)의 실사 구간 표 JSON. API 단위 테스트용 |
 | `tuning_results/` | 튜닝 108개 조합, 검증, 시험, sd 보정 결과표 (CSV) |
+| `stock_correction_experiments.ipynb` | 튜닝 근거 실험 E1~E6: 예전 오차 모델 비교, 후보 범위 밖 민감도, 비용 가중치, 오차 하한, 최소 구간, 3년 |
+| `tuning_results/experiments/` | E1~E6 결과표 (CSV) |
+| `figures/` | 두 노트북이 실행하면서 저장한 그래프 (PNG) |
+| `scoring.py` | 1년 서비스 흐름 채점 (메인 노트북 ⑤와 같은 규칙, 실험 노트북이 씀) |
+| `model_before.py` | E1 비교용 예전 모델 (사용량 비례 오차). 서비스에서 안 씀 |
+| `figstyle.py` | 그래프 공통 모양 |
 
 원본 CSV 는 세트당 약 17MB 라 저장소에 넣지 않는다 (`eval/results/`, git 제외). `datasets.py` 로 똑같이 다시 만든다.
 

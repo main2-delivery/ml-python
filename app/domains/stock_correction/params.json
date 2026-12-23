@@ -14,9 +14,9 @@
     "usage_err": 0.02,
     "count_err": 0.01,
     "waste_sd": 0.05,
+    "scale_floor": 0.3,
     "k_min": 0.7,
-    "k_max": 1.5,
-    "scale_floor": 0.3
+    "k_max": 1.5
   },
   "selection": {
     "cost": "놓침 + 망침 + 0.5 × 왕복 (1년 서비스 흐름)",
