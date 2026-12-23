@@ -1,0 +1,27 @@
+{
+ "version": 1,
+ "features": [
+  "ing",
+  "h",
+  "dow",
+  "month",
+  "hol",
+  "closed",
+  "hol_prev",
+  "hol_next",
+  "dow_profile",
+  "trend28"
+ ],
+ "base": "normal28",
+ "feature_fraction": 0.9,
+ "lambda_l2": 1.0,
+ "num_leaves": 15,
+ "learning_rate": 0.03,
+ "rounds": 150,
+ "min_data_in_leaf": 100,
+ "window": 0,
+ "objective": "regression_l1",
+ "min_history_days": 56,
+ "train_horizon": 14,
+ "retrain": "트리거 때마다 그때까지 전체로 처음부터 (같은 날은 재사용, E7)"
+}
