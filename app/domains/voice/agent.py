@@ -90,8 +90,14 @@ def _tools(stores: list[dict], out: AgentResult, load_menus: MenuLoader | None =
         out.calls.append(f"search_nearby({query})")
         if search is None:
             return [{"error": "검색을 쓸 수 없음. 가게 목록에서 고르거나 ask_user 로 물어라"}]
+        try:
+            hits = await search(query)
+        except Exception as e:   # Spring 내부 API 실패 (키·주소·서버 꺼짐) → 로그로 남기고 모델에 알려 줌
+            log.warning("근처 검색 실패 query=%r: %s: %s", query, type(e).__name__, e)
+            return [{"error": "검색 서버 오류. 가게 목록에서 고르거나 ask_user 로 물어라"}]
+        log.info("근처 검색 query=%r → %d곳 %s", query, len(hits), [h.get("storeName") for h in hits[:5]])
         result = []
-        for hit in await search(query):
+        for hit in hits:
             sid = int(hit["storeId"])
             if sid not in by_id:   # 목록에 없던 가게 → 메뉴판 조회·담기를 할 수 있게 추가
                 store = {"storeId": sid, "storeName": hit["storeName"],
