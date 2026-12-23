@@ -26,6 +26,15 @@ class Settings(BaseSettings):
     chat_agent_max_calls: int = 6                       # 에이전트가 도구를 부를 수 있는 최대 횟수 (무한 반복 방지)
     chat_agent_timeout_seconds: float = 15.0            # 에이전트 전체 제한 시간 (넘으면 기존 RAG 방식으로 대체, Spring 대기는 20초)
 
+    # 운영 인사이트 카드 (DUDU-131)
+    insight_timeout_seconds: float = 20.0               # 넘으면 규칙 기반 문구로 대체 (owner-server 대기는 30초)
+
+    # 학습 데이터 CSV 저장소 (DUDU-130). owner-server 가 올리고 여기서 읽음 (DB 직접 접속 대신)
+    ml_data_store: str = "local"                        # local = 같은 PC 폴더 (개발), s3 = S3 버킷 (배포)
+    ml_data_dir: str = "~/ddip-ml-data"                 # local 일 때 폴더 (owner-server ML_DATA_DIR 과 같은 곳)
+    ml_data_bucket: str = ""                            # s3 일 때 버킷 이름 (키는 안 씀 → EC2 IAM 역할)
+    aws_region: str = "ap-northeast-2"
+
 
 # 설정은 한 번만 읽어서 계속 재사용
 @lru_cache
