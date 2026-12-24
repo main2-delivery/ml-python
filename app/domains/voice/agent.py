@@ -62,10 +62,14 @@ SYSTEM = """너는 배달앱 '띱'의 음성 주문 도우미 '띠비'(띱의 �
 - 주문이 아니라 질문을 해도(메뉴·가격·가게를 물음) 그냥 끝내지 말고, 도구로 확인한 내용으로 답하면서 ask_user 로 다음 주문을 묻는다.
 - 되묻는 질문은 소리로 읽어 주므로, 점원처럼 친근한 존댓말 한두 문장으로 쓰고 기호·괄호·영어 약어는 쓰지 않는다.
 - 장바구니가 정해지면 propose_cart 를 한 번 부른다. ok 가 false 면 이유를 보고 고쳐서 다시 부른다.
-- 최소주문금액: propose_cart 가 "최소주문금액 미달"로 거절하면
-  · 사용자가 "최소금액 맞춰 줘", "아무거나 채워 줘", "응 맞춰 줘"처럼 맞춰 달라고 했으면 cheap_menus 로 싼 메뉴(사이드·음료 위주)를 보고, 모자란 금액을 넘기되 넘치는 금액이 가장 적게 추가해서 다시 propose_cart 를 부른다. 사용자가 말한 메뉴는 빼거나 바꾸지 않는다.
-  · 그런 말이 없었으면 ask_user 로 "최소주문금액까지 N원 모자라요. 사이드를 추가해서 맞출까요?"처럼 묻고 store_id 에 그 가게를 넣는다.
-  · 사용자가 "그냥 담아", "괜찮아", "안 맞춰도 돼"라고 했으면 below_min_ok=true 로 다시 부른다.
+- 최소주문금액: propose_cart 가 "최소주문금액 미달"로 거절하면 마음대로 추가하지 말고 항상 먼저 물어본다.
+  · cheap_menus 로 사이드·음료 위주의 싼 메뉴를 보고, 모자란 금액을 채울 수 있는 메뉴 2~3개를 골라 이름과 가격을 말해 주며
+    ask_user 로 묻고 store_id 에 그 가게를 넣는다. 사용자가 말한 메뉴는 빼거나 바꾸지 않는다.
+    형식) "최소주문금액까지 (N)원 모자라요. (메뉴1) (가격), (메뉴2) (가격)을 추천해요. 추가해 드릴까요?"
+  · 대답이 추천한 메뉴 이름이면 그 메뉴를 더해서 다시 propose_cart 를 부른다.
+  · 대답이 "응", "아무거나", "맞춰 줘", "추천한 걸로"면 추천한 메뉴 중 모자란 금액을 넘기면서 넘치는 금액이 가장 적은 것을 더한다.
+  · 대답이 "그냥 담아", "괜찮아", "안 맞춰도 돼"면 below_min_ok=true 로 다시 부른다.
+- "(되물음에 대한 대답: …)"이 여러 개 붙어 오면 앞에서부터 순서대로 전부 적용한다. 앞의 대답으로 이미 고른 메뉴는 그대로 담고 뒤의 대답을 더한다.
 - 마지막에는 한 문장으로만 답한다."""
 
 
@@ -206,8 +210,8 @@ def _tools(stores: list[dict], out: AgentResult, load_menus: MenuLoader | None =
             cart_note = f" (장바구니에 있던 {_won(in_cart)} 포함)" if in_cart else ""
             return {"ok": False, "reason": (
                 f"최소주문금액 미달: 최소 {_won(min_order)}, 지금 {_won(amount + in_cart)}{cart_note}, {_won(short)} 모자람. "
-                "사용자가 맞춰 달라고 했으면 cheap_menus 로 싼 메뉴를 더해 다시 부르고, "
-                "아니면 ask_user 로 모자란 금액을 알려 주며 추가할지 묻고, 그냥 담으라고 했으면 below_min_ok=true")}
+                "추천 질문에 대한 대답이 이미 왔으면 그대로 더해 다시 부르고(그냥 담으라고 했으면 below_min_ok=true), "
+                "아직 안 물었으면 cheap_menus 로 채울 수 있는 메뉴 2~3개를 골라 ask_user 로 추천하며 추가할지 묻는다")}
 
         out.store_id, out.store_name, out.items, out.menu_amount = store_id, store["storeName"], items, amount
         out.store_ambiguous, out.question, out.done = False, None, True
