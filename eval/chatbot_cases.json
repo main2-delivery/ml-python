@@ -311,7 +311,7 @@
   "type": "policy",
   "q": "타임딜에 쿠폰도 같이 쓸래요",
   "expect": [
-   "05_timedeal#3",
+   "05_timedeal#5",
    "02_coupon#3"
   ],
   "must": [
