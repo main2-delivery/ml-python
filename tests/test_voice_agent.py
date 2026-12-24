@@ -14,7 +14,7 @@ STORES = [
 
 def tools():
     out = AgentResult(store_id=None, store_name=None)
-    search_stores, _search_nearby, search_menus, propose_cart, ask_user, _cheap = _tools(STORES, out)
+    search_stores, _search_nearby, search_menus, propose_cart, ask_user, _cheap, _list = _tools(STORES, out)
     return out, search_stores, search_menus, propose_cart, ask_user
 
 
@@ -227,3 +227,12 @@ def test_no_price_means_no_min_check():
 def test_prompt_shows_prices_and_min_order():
     p = agent._prompt("황올 하나", PRICED, 1, cart={"storeId": 1, "menuAmount": 3000})
     assert "최소주문 20,000원" in p and "18,000원" in p and "장바구니에 이미 3,000원" in p
+
+
+def test_list_menus_shows_menu_board_in_order():
+    # "무슨 메뉴 있어?" → 메뉴판 순서대로 보여 줌 (없는 가게는 에러)
+    out, t = priced_tools()
+    menus = asyncio.run(t["list_menus"](1))
+    assert [m["menu_id"] for m in menus] == [m["menuId"] for m in PRICED[0]["menus"]][:15]
+    assert asyncio.run(t["list_menus"](999)) == [{"error": "없는 가게 번호"}]
+    assert "list_menus(1)" in out.calls
