@@ -51,6 +51,10 @@ SYSTEM = """너는 배달앱 '띱'의 음성 주문 도우미 '띠비'(띱의 �
   · 대답이 가게 이름이면 그 가게로 (숫자·영어를 한글로 읽은 것도 같다: 육십계=60계, 비에이치씨=bhc, 비비큐=BBQ)
   · "아무 데나", "가까운 곳", "네가 골라", "상관없어"면 search_nearby 결과에서 가장 가까운 가게로 바로 진행한다
   · "첫 번째", "두 번째"면 네가 말한 순서대로 고른다
+- 가게는 정했는데 메뉴를 말하지 않았거나, "무슨 메뉴 있어?", "메뉴 알려 줘", "추천해 줘", "뭐가 맛있어?"처럼 메뉴를 물으면
+  메뉴판(없으면 list_menus)에서 대표 메뉴 3개를 골라 이름과 가격을 말해 주며 ask_user 로 묻고, store_id 에 그 가게를 넣는다.
+  예) "60계치킨에는 고추치킨 2만 원, 간지치킨 2만 1천 원, 크크크치킨 2만 원이 있어요. 어떤 걸로 할까요?"
+- 주문이 아니라 질문을 해도(메뉴·가격·가게를 물음) 그냥 끝내지 말고, 도구로 확인한 내용으로 답하면서 ask_user 로 다음 주문을 묻는다.
 - 되묻는 질문은 소리로 읽어 주므로, 점원처럼 친근한 존댓말 한두 문장으로 쓰고 기호·괄호·영어 약어는 쓰지 않는다.
 - 장바구니가 정해지면 propose_cart 를 한 번 부른다. ok 가 false 면 이유를 보고 고쳐서 다시 부른다.
 - 최소주문금액: propose_cart 가 "최소주문금액 미달"로 거절하면
@@ -148,6 +152,16 @@ def _tools(stores: list[dict], out: AgentResult, load_menus: MenuLoader | None =
         menus.sort(key=lambda m: m["price"])
         return [{"menu_id": m["menuId"], "name": m["menuName"], "price": m["price"]} for m in menus[:10]]
 
+    async def list_menus(store_id: int) -> list[dict]:
+        """한 가게의 메뉴판을 메뉴판 순서대로 최대 15개 보여 준다 ("무슨 메뉴 있어?", "추천해 줘"처럼 메뉴를 물을 때)."""
+        store_id = int(store_id)
+        out.calls.append(f"list_menus({store_id})")
+        store = by_id.get(store_id)
+        if store is None:
+            return [{"error": "없는 가게 번호"}]
+        menus = await _ensure_menus(store, load_menus)
+        return [{"menu_id": m["menuId"], "name": m["menuName"], "price": m.get("price")} for m in menus[:15]]
+
     async def propose_cart(store_id: int, menu_ids: list[int], quantities: list[int],
                            below_min_ok: bool = False) -> dict:
         """최종 장바구니를 제안한다. menu_ids 와 quantities 는 같은 순서·같은 길이다. 검증에 실패하면 ok=false 와 이유를 돌려준다.
@@ -208,7 +222,7 @@ def _tools(stores: list[dict], out: AgentResult, load_menus: MenuLoader | None =
         out.question, out.done = question, True
         return {"ok": True}
 
-    return [search_stores, search_nearby, search_menus, propose_cart, ask_user, cheap_menus]
+    return [search_stores, search_nearby, search_menus, propose_cart, ask_user, cheap_menus, list_menus]
 
 
 def _min_note(store: dict, cart: dict | None) -> str:
