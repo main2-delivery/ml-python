@@ -70,6 +70,8 @@ SYSTEM = """너는 배달앱 '띱'의 AI 상담 에이전트다. 도구로 사�
 - 띱 이용 방법·정책(취소, 환불, 쿠폰 규칙, 결제, 배달비, 타임딜, 리뷰, 주소, 알림, 채팅 상담, 음성 주문, 장바구니, 계정, 찜) 질문은 search_policy 로 찾은 내용만 근거로 답한다.
 - 내 주문 상태·도착 시간·지난 주문 질문은 my_orders 를 부른다.
 - 환불됐는지, 얼마 결제됐는지는 my_orders 로 주문을 확인하고 payment_status(order_id) 를 부른다.
+  취소·거절된 내 주문의 환불을 물으면 정책만 보고 "환불돼요"라고 답하지 말고, 반드시 payment_status 로 본 금액과 진행 상황(처리 중/완료)을 말한다.
+  정책은 일반 규칙일 뿐이다. 도구로 확인하지 않은 일(예: 쿠폰을 돌려받았는지)을 내 주문에서 이미 일어난 것처럼 말하지 않는다.
   주문이 여러 개인데 어떤 주문인지 모르겠으면 가장 최근 주문 기준으로 답하고 가게 이름을 같이 말한다.
 - 내 쿠폰을 물으면 my_coupons 를 부른다. 쓸 수 있는지는 usable, 최소 주문 금액, 만료일로 답한다.
 - 알림 설정을 물으면 notification_settings 를 부른다.
@@ -138,11 +140,21 @@ def _find(orders: list[dict], order_id: int) -> dict | None:
     return next((o for o in orders if o["orderId"] == order_id), None)
 
 
+# "주문 취소해 줘"처럼 어느 주문인지 알 수 있는 말이 하나도 없는지 (가게·메뉴·"방금" 같은 말이 남으면 False)
+CANCEL_FILLER = re.compile(r"[\W_]|주문한|주문|취소|시킨|해주세요|해줄래요?|해줘요?|해줄|할래요?|할게요?|하고싶어요?|하고싶은데요?|"
+                           r"부탁해요?|부탁드려요|지금|빨리|그냥|바로|제발|내|제|좀|거|것|을|를|요")
+
+
+def _no_target(message: str) -> bool:
+    return len(CANCEL_FILLER.sub("", re.sub(r"\s", "", message))) < 2
+
+
 def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
     """요청마다 새로 만드는 도구들. user_id 는 여기서 고정 (도구 인자에 없음 → LLM 이 못 바꿈)
     message = 사용자 질문 (사용자가 말한 주문 번호와 다른 주문에 버튼을 만들지 않게 확인용)"""
     ddip = get_ddip_client()
     settings = get_settings()
+    cancel_ids: set[int] = set()   # 이번 질문에서 취소 버튼을 만들려 한 주문들 (둘 이상이면 어느 건지 모르는 것)
 
     async def load_orders() -> list[dict]:
         if out.orders is None:
@@ -223,6 +235,15 @@ def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
         if not order.get("cancelable"):
             status = STATUS_TEXT.get(order["status"], order["status"])
             return {"ok": False, "reason": f"지금 상태({status})에서는 앱에서 취소할 수 없음. 가게가 접수하기 전(접수 대기)에만 취소 가능"}
+        # 취소할 수 있는 주문이 여러 개인데 어느 건지 모르면 버튼을 만들지 않고 되묻게 함
+        # (평가 W06: "주문 취소해 줘"에 주문 두 개를 차례로 제안해서 마지막 주문에만 버튼이 붙은 실패를 막음)
+        cancel_ids.add(order_id)
+        cancelable = [o for o in orders if o.get("cancelable")]
+        if len(cancel_ids) > 1 or (len(cancelable) > 1 and not said and _no_target(message)):
+            out.action = None
+            stores = ", ".join(o["storeName"] for o in cancelable)
+            return {"ok": False, "reason": f"취소할 수 있는 주문이 여러 개다 ({stores}). 버튼은 한 번에 하나만 만들 수 있다. "
+                                           "propose_cancel 을 다시 부르지 말고, finish 로 어느 가게 주문을 취소할지 물어본다"}
         out.used.add("my_orders")
         out.action = ChatAction(type="CANCEL_ORDER", label="주문 취소하기", order_id=order_id)
         return {"ok": True, "store": order["storeName"], "amount": order.get("totalPrice"),
@@ -253,6 +274,14 @@ def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
         # 범위 안 답인데 도구로 아무것도 확인 안 했으면 받지 않음 → 모델이 먼저 찾아보게 (LLM 자기 지식으로 답하는 것 방지)
         if not out_of_scope and not out.used:
             return {"ok": False, "reason": "도구로 확인하지 않은 답이다. search_policy 나 알맞은 조회 도구로 먼저 확인하고 다시 finish 한다"}
+        # 내 취소·거절 주문의 환불을 물었는데 결제·환불 내역을 안 봤으면 받지 않음
+        # (평가 R05: 정책만 보고 "자동으로 환불됩니다"라고만 답해서, 실제로 환불이 진행 중인지 끝났는지 안 알려 준 실패를 막음)
+        if "환불" in message and not out_of_scope and "my_orders" in out.used \
+                and "payment_status" not in out.used:
+            ended = [o["orderId"] for o in out.orders or [] if o["status"] in ("CANCELED", "REJECTED")]
+            if ended:
+                return {"ok": False, "reason": f"환불 내역을 확인하지 않은 답이다. 사용자가 물은 주문(취소·거절된 주문 {ended} 중 하나)으로 "
+                                               "payment_status 를 부르고, 그 결과의 금액과 진행 상황으로 다시 finish 한다"}
         out.done = True
         out.answer = (answer or "").strip()
         out.out_of_scope = bool(out_of_scope)
@@ -308,12 +337,15 @@ async def _run(chat, tools: list, prompt: str, out: AgentOut, max_calls: int) ->
 
 
 async def _run_with_retry(user_id: int, prompt: str, out: AgentOut, message: str = "") -> None:
-    """503(과부하)이면 잠깐 쉬고 한 번 더, 그래도 503 이면 예비 모델로 (음성 주문과 같은 방식)"""
+    """503(과부하)이면 잠깐 쉬고 한 번 더, 그래도 503 이면 예비 모델로 (음성 주문과 같은 방식)
+    400 도 새 대화로 다시 (같은 질문이 될 때도 있고 400 이 날 때도 있음. 이유는 calls 에 남겨서 평가 csv 에서 확인)"""
     settings = get_settings()
     models = [settings.gemini_model, settings.gemini_model]
     if settings.gemini_fallback_model:
         models.append(settings.gemini_fallback_model)
     for n, model in enumerate(models):
+        out.action = None        # 앞 시도에서 만들다 만 버튼·확인 기록이 새 시도에 남지 않게
+        out.used.clear()
         tools = _tools(user_id, out, message)
         chat = genai_client().aio.chats.create(model=model, config=_config(tools))
         try:
@@ -325,6 +357,11 @@ async def _run_with_retry(user_id: int, prompt: str, out: AgentOut, message: str
             log.info("Gemini 503 (%s) → 다시 시도", model)
             out.calls.append(f"retry(503, {model})")
             await asyncio.sleep(0.8)
+        except errors.ClientError as e:
+            if e.code != 400 or n == len(models) - 1:
+                raise
+            log.warning("Gemini 400 (%s) → 새 대화로 다시 시도: %s", model, e)
+            out.calls.append(f"retry(400, {str(e)[:200]})")
 
 
 def _response(out: AgentOut) -> ChatResponse:
