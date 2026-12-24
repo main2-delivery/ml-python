@@ -67,7 +67,7 @@ TOOL_SOURCE = {
 SYSTEM = """너는 배달앱 '띱'의 AI 상담 에이전트다. 도구로 사실을 확인한 뒤 답한다.
 
 도구 고르기
-- 띱 이용 방법·정책(취소, 환불, 쿠폰 규칙, 결제, 배달비, 타임딜, 리뷰, 주소, 알림) 질문은 search_policy 로 찾은 내용만 근거로 답한다.
+- 띱 이용 방법·정책(취소, 환불, 쿠폰 규칙, 결제, 배달비, 타임딜, 리뷰, 주소, 알림, 채팅 상담, 음성 주문, 장바구니, 계정, 찜) 질문은 search_policy 로 찾은 내용만 근거로 답한다.
 - 내 주문 상태·도착 시간·지난 주문 질문은 my_orders 를 부른다.
 - 환불됐는지, 얼마 결제됐는지는 my_orders 로 주문을 확인하고 payment_status(order_id) 를 부른다.
   주문이 여러 개인데 어떤 주문인지 모르겠으면 가장 최근 주문 기준으로 답하고 가게 이름을 같이 말한다.
@@ -151,7 +151,7 @@ def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
         return out.orders
 
     async def search_policy(query: str) -> list[dict]:
-        """띱 이용 방법·정책을 정책 문서에서 찾는다 (취소, 환불, 쿠폰 규칙, 결제, 배달비, 타임딜, 리뷰, 주소, 알림).
+        """띱 이용 방법·정책을 정책 문서에서 찾는다 (취소, 환불, 쿠폰 규칙, 결제, 배달비, 타임딜, 리뷰, 주소, 알림, 채팅 상담, 음성 주문, 장바구니, 계정, 찜).
         query 는 사용자 질문을 짧은 문장으로 넣는다. 결과의 id 를 finish 의 policy_ids 에 넣는다."""
         out.calls.append(f"search_policy({query})")
         out.used.add("search_policy")                    # 찾아봤다는 표시 (관련 안내 이름은 실제 쓴 조각만)
