@@ -37,7 +37,8 @@ SYSTEM = """너는 배달앱 '띱'의 음성 주문 도우미 '띠비'(띱의 �
 - 가게 번호(store_id)와 메뉴 번호(menu_id)는 반드시 도구 결과에서만 가져온다. 절대 지어내지 않는다.
 - 메뉴판이 주어지면 그 안에서 바로 고르고 propose_cart 를 부른다. 메뉴판에 없을 때만 search_menus 를 쓴다.
 - 현재 가게가 없으면 가게 목록에서 사용자가 말한 가게를 고르고, search_menus 로 그 가게 메뉴를 찾는다.
-- 가게 이름을 말하지 않았거나 말한 가게가 목록에 없으면 search_nearby 로 배달 가능한 가게 전체에서 찾는다. 줄임말은 원래 이름으로 바꿔서 찾고(황올 → 황금올리브), 결과가 없으면 말한 그대로도 찾는다.
+- 현재 가게가 정해져 있으면(가게 화면이거나 사용자가 이미 고름) 그 가게 메뉴판에서만 고른다. 다른 가게를 찾거나 가게를 다시 묻지 않는다.
+- 현재 가게가 없을 때, 가게 이름을 말하지 않았거나 말한 가게가 목록에 없으면 search_nearby 로 배달 가능한 가게 전체에서 찾는다. 줄임말은 원래 이름으로 바꿔서 찾고(황올 → 황금올리브), 결과가 없으면 말한 그대로도 찾는다.
 - search_nearby 결과에서 그 메뉴를 파는 가게가 여러 곳이면(같은 브랜드의 여러 지점 포함) 마음대로 고르지 말고 ask_user 로 "어느 가게로 할까요?"처럼 묻고 choice_store_ids 에 가까운 순으로 최대 3곳을 넣는다. 한 곳뿐이면 묻지 않고 그 가게로 진행한다.
 - 줄임말(황올=황금올리브, 엽떡=엽기떡볶이, 아아=아이스 아메리카노 등)과 음성 인식 오타를 고려해 가장 맞는 메뉴를 고른다.
 - 수량을 말하지 않았으면 1, 최대 20이다. "두 마리", "세 개", "하나", "둘" 같은 말을 숫자로 바꾼다.
@@ -96,16 +97,22 @@ def _won(n: int) -> str:
 
 
 def _tools(stores: list[dict], out: AgentResult, load_menus: MenuLoader | None = None,
-           search: NearbySearch | None = None, cart: dict | None = None) -> list:
+           search: NearbySearch | None = None, cart: dict | None = None,
+           fixed_store_id: int | None = None) -> list:
     """요청마다 새로 만드는 도구들. 이 요청의 가게·메뉴 데이터와 결과(out)만 봄
-    cart = 이 고객의 지금 장바구니 {storeId, menuAmount} (같은 가게면 최소주문금액 계산에 더함)"""
+    cart = 이 고객의 지금 장바구니 {storeId, menuAmount} (같은 가게면 최소주문금액 계산에 더함)
+    fixed_store_id = 가게 화면에서 말했거나 사용자가 되묻기에서 고른 가게 → 다른 가게를 찾거나 다시 묻지 못하게 막음"""
     by_id = {s["storeId"]: s for s in stores}
+    fixed = fixed_store_id if fixed_store_id in by_id else None
     seen: dict[int, dict] = {}   # search_nearby 로 본 가게 (되묻기 버튼에 이름·거리 표시용)
 
     async def search_nearby(query: str) -> list[dict]:
         """가게 이름을 말하지 않았거나 목록에 없을 때, 배달 가능한 가게 전체에서 메뉴·가게 이름으로 찾는다 (가까운 순, 최대 10곳).
         줄임말은 원래 이름으로 바꿔서 찾는다. 결과의 store_id 로 search_menus·propose_cart 를 쓸 수 있다."""
         out.calls.append(f"search_nearby({query})")
+        if fixed is not None:   # 가게가 이미 정해짐 → 근처를 다시 찾으면 "어느 가게로?"를 되풀이하게 됨
+            return [{"error": f"가게는 이미 store_id={fixed} ({by_id[fixed]['storeName']}) 로 정해졌다. "
+                              "다른 가게를 찾지 말고 이 가게 메뉴판(list_menus)에서 골라라"}]
         if search is None:
             return [{"error": "검색을 쓸 수 없음. 가게 목록에서 고르거나 ask_user 로 물어라"}]
         try:
@@ -212,6 +219,8 @@ def _tools(stores: list[dict], out: AgentResult, load_menus: MenuLoader | None =
         고를 가게 후보가 있으면 choice_store_ids 에 가까운 순으로 최대 3개 넣는다 (앱이 버튼으로 보여 줌)."""
         store_id = int(store_id or 0)
         out.calls.append(f"ask_user({question}, {store_id}, {choice_store_ids})")
+        if fixed is not None:   # 가게가 정해졌으면 가게 버튼은 다시 안 띄우고, 메뉴만 묻는 질문으로
+            choice_store_ids, store_id = None, fixed
         for cid in (choice_store_ids or [])[:3]:
             cid = int(cid)
             info = seen.get(cid) or ({"storeId": cid, "storeName": by_id[cid]["storeName"], "distanceM": None}
@@ -241,7 +250,11 @@ def _prompt(text: str, stores: list[dict], store_id: int | None, cart: dict | No
     가게 화면이면 그 가게 메뉴판 전체 → 보통 propose_cart 한 번으로 끝
     홈 화면이면 가게 목록 → 가게를 고른 뒤 search_menus 로 메뉴판을 봄"""
     store = next((s for s in stores if s["storeId"] == store_id), None) if store_id is not None else None
-    if store and store.get("menus"):
+    if store and not store.get("menus"):
+        # 사용자가 고른 가게인데 메뉴판이 아직 없음 → "현재 가게 없음"으로 보이면 근처를 다시 찾게 되므로 가게는 알려 줌
+        ctx = (f"현재 가게: {store['storeName']} (store_id={store_id}{_min_note(store, cart)}) - 사용자가 이미 고른 가게\n"
+               f"메뉴판은 list_menus({store_id}) 로 본다")
+    elif store:
         menus = "\n".join(f"- {m['menuId']} {m['menuName']}" + (f" {_won(m['price'])}" if m.get("price") else "")
                           for m in store["menus"])
         ctx = (f"현재 가게: {store['storeName']} (store_id={store_id}{_min_note(store, cart)})\n"
@@ -339,7 +352,7 @@ async def parse(text: str, stores: list[dict], store_id: int | None = None,
     out = AgentResult(store_id=None, store_name=None)
     try:
         # 요청마다 새 대화 1개 → 도구 호출을 주고받다가 장바구니 제안(또는 되묻기)에서 끝남
-        tools = _tools(stores, out, load_menus, search, cart)
+        tools = _tools(stores, out, load_menus, search, cart, fixed_store_id=store_id)
 
         async def attempt(model: str) -> None:
             chat = _get_client(settings.gemini_api_key).aio.chats.create(

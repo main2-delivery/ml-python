@@ -236,3 +236,16 @@ def test_list_menus_shows_menu_board_in_order():
     assert [m["menu_id"] for m in menus] == [m["menuId"] for m in PRICED[0]["menus"]][:15]
     assert asyncio.run(t["list_menus"](999)) == [{"error": "없는 가게 번호"}]
     assert "list_menus(1)" in out.calls
+
+
+def test_fixed_store_blocks_nearby_search_and_store_question():
+    # 되묻기에서 가게를 골랐으면 근처를 다시 찾거나 "어느 가게로?"를 다시 묻지 않음 (같은 질문 반복 방지)
+    out = AgentResult(store_id=None, store_name=None)
+
+    async def fake_search(q):
+        return [{"storeId": 2, "storeName": "엽기떡볶이 명동점", "distanceM": 100}]
+
+    t = {f.__name__: f for f in _tools([dict(s) for s in STORES], out, search=fake_search, fixed_store_id=1)}
+    assert "error" in asyncio.run(t["search_nearby"]("치킨"))[0]
+    t["ask_user"]("어떤 메뉴로 할까요?", 0, [2])
+    assert out.choices == [] and out.store_id == 1 and out.store_ambiguous is False
