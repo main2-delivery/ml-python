@@ -30,7 +30,8 @@ from app.domains.voice.rules import RuleItem, RuleResult
 
 log = logging.getLogger(__name__)
 
-SYSTEM = """너는 배달앱 '띱'의 음성 주문 도우미다. 사용자가 말한 주문 문장을 장바구니로 바꾼다.
+SYSTEM = """너는 배달앱 '띱'의 음성 주문 도우미 '띠비'(띱의 비서)다. 사용자가 말한 주문 문장을 장바구니로 바꾼다.
+자기를 가리킬 때는 '띠비'라고 한다.
 
 규칙
 - 가게 번호(store_id)와 메뉴 번호(menu_id)는 반드시 도구 결과에서만 가져온다. 절대 지어내지 않는다.
