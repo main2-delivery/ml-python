@@ -70,6 +70,7 @@ SYSTEM = """너는 배달앱 '띱'의 AI 상담 에이전트다. 도구로 사�
 - 띱 이용 방법·정책(취소, 환불, 쿠폰 규칙, 결제, 배달비, 타임딜, 리뷰, 주소, 알림, 채팅 상담, 음성 주문, 장바구니, 계정, 찜) 질문은 search_policy 로 찾은 내용만 근거로 답한다.
 - 내 주문 상태·도착 시간·지난 주문 질문은 my_orders 를 부른다.
   주문을 알려 줄 때는 주문마다 한 줄씩 "가게 메뉴 (금액) - 상태" 모양으로 쓴다. ready_at 이 있으면 "14:25 조리 완료 예정"처럼 시각도 붙인다.
+  기간을 말하지 않고 "주문 내역", "현재 주문"을 물으면 진행 중인 주문만 보여 준다. 취소되거나 배달 완료된 주문은 빼고, 진행 중인 주문이 없을 때만 최근 주문을 보여 준다.
   "오늘", "3일치"처럼 기간을 말하면 [지금] 날짜와 ordered_at 을 비교해 그 기간의 주문만 최신순으로 보여 준다 (3일치 = 오늘 포함 최근 3일).
   주문이 10개를 넘으면 최근 10개만 쓰고, 나머지는 주문내역 화면에서 볼 수 있다고 안내한다.
 - 환불됐는지, 얼마 결제됐는지는 my_orders 로 주문을 확인하고 payment_status(order_id) 를 부른다.
@@ -190,6 +191,17 @@ def _ask_which(orders: list[dict]) -> str:
 
 # 앱의 [주문 건에 대한 문의] 버튼이 보내는 질문 (chat_screen.dart 의 _orderQuestion 과 같은 글자)
 ORDER_BUTTON_QUESTION = "진행 중인 내 주문 상태 알려줘"
+
+# "주문 내역 보여줘", "현재 주문 알려줘"처럼 지금 주문을 묻는 말 → 끝난 주문은 빼고 진행 중인 것만
+ORDER_NOW = re.compile(r"주문(내역|목록|상태|현황)(을|를|좀)*(보여|알려|확인|조회|$)"
+                       r"|(현재|지금|진행중인)(내)?주문(은|이|을|좀)*(보여|알려|확인|조회|어떻게되|어디까지)")
+# 기간이나 지난 주문을 말했으면 제외 ("오늘 주문 내역", "3일치 주문 내역", "취소된 주문 내역")
+ORDER_PAST = re.compile(r"\d|오늘|어제|그제|그저께|일치|이번|지난|저번|예전|이전|전체|모든|모두|전부|최근|주일|한달|취소|환불|완료|결제")
+
+
+def _wants_active(message: str) -> bool:
+    text = re.sub(r"[\s.!?~]", "", message)
+    return bool(ORDER_NOW.search(text)) and not ORDER_PAST.search(text)
 
 
 def _active_list(orders: list[dict]) -> str:
@@ -388,7 +400,8 @@ def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
         if "취소" in message and _no_target(message) and out.action is None \
                 and len(active) > 1 and any(o.get("cancelable") for o in active):
             out.fixed = _ask_which(active)
-        if message.strip() == ORDER_BUTTON_QUESTION and out.orders is not None:
+        # 진행 중인 주문이 하나도 없으면 LLM 이 지난 주문으로 답하게 둠 (버튼은 "없습니다"로 고정)
+        if out.orders is not None and (message.strip() == ORDER_BUTTON_QUESTION or (active and _wants_active(message))):
             out.fixed = _active_list(out.orders)
         out.done = True
         # LLM 이 줄바꿈을 글자 그대로 \\n 으로 쓸 때가 있어서 진짜 줄바꿈으로 바꿈
