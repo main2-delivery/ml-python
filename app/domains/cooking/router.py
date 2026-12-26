@@ -11,6 +11,7 @@ from .online_retraining import OnlineRetrainer
 from .predictor import ModelManager, ModelPair
 from .schemas import Health, ModelStatus, Prediction, PredictRequest, RetrainRequest, RetrainResult, SourceVersion
 from .service import CookingService
+from .store_model import StoreModels, StorePredictRequest, StorePrediction, StoreTrainRequest, StoreTrainResult
 
 
 router = APIRouter(prefix="/cooking", tags=["cooking"], dependencies=[Depends(verify_internal_key)])
@@ -29,6 +30,11 @@ def _load_service():
 @lru_cache(maxsize=1)
 def _load_retrainer():
     return OnlineRetrainer(get_service().managers)
+
+
+@lru_cache(maxsize=1)
+def _load_store_models():
+    return StoreModels(get_service().managers)
 
 
 def get_service():
@@ -73,3 +79,24 @@ def retrain(request: RetrainRequest, service: CookingService = Depends(get_servi
         return _load_retrainer().retrain(request)
     except (ValueError, LightGBMError, RuntimeError, OSError) as error:
         raise HTTPException(503, "COOKING_RETRAIN_FAILED") from error
+
+
+# 매장 전용 모델 (DUDU-116 매장별 학습): 매장 직접 접수·완료 30건마다 owner-server 가 호출. 통과하면 이 매장만 교체
+@router.post("/store-model/train", response_model=StoreTrainResult)
+def store_train(request: StoreTrainRequest, service: CookingService = Depends(get_service)):
+    try:
+        return _load_store_models().train(request)
+    except (ValueError, LightGBMError, RuntimeError, OSError) as error:
+        raise HTTPException(503, "COOKING_RETRAIN_FAILED") from error
+
+
+# 매장 모델로 예측. 매장 모델이 없으면 404 → owner-server 는 공통 모델(/predict)로 예측
+@router.post("/store-model/predict", response_model=StorePrediction)
+def store_predict(request: StorePredictRequest, service: CookingService = Depends(get_service)):
+    try:
+        result = _load_store_models().predict(request)
+    except (ValueError, LightGBMError, RuntimeError, OSError) as error:
+        raise HTTPException(503, "COOKING_PREDICTION_FAILED") from error
+    if result is None:
+        raise HTTPException(404, "COOKING_STORE_MODEL_NOT_FOUND")
+    return result
