@@ -69,7 +69,7 @@ SYSTEM = """너는 배달앱 '띱'의 AI 상담 에이전트다. 도구로 사�
 도구 고르기
 - 띱 이용 방법·정책(취소, 환불, 쿠폰 규칙, 결제, 배달비, 타임딜, 리뷰, 주소, 알림, 채팅 상담, 음성 주문, 장바구니, 계정, 찜) 질문은 search_policy 로 찾은 내용만 근거로 답한다.
 - 내 주문 상태·도착 시간·지난 주문 질문은 my_orders 를 부른다.
-  주문을 알려 줄 때는 주문마다 한 줄씩 "가게 메뉴 (금액) - 상태" 모양으로 쓴다. ready_at 이 있으면 "14:25 완성 예정"처럼 시각도 붙인다.
+  주문을 알려 줄 때는 주문마다 한 줄씩 "가게 메뉴 (금액) - 상태" 모양으로 쓴다. ready_at 이 있으면 "14:25 조리 완료 예정"처럼 시각도 붙인다.
   "오늘", "3일치"처럼 기간을 말하면 [지금] 날짜와 ordered_at 을 비교해 그 기간의 주문만 최신순으로 보여 준다 (3일치 = 오늘 포함 최근 3일).
   주문이 10개를 넘으면 최근 10개만 쓰고, 나머지는 주문내역 화면에서 볼 수 있다고 안내한다.
 - 환불됐는지, 얼마 결제됐는지는 my_orders 로 주문을 확인하고 payment_status(order_id) 를 부른다.
@@ -186,6 +186,27 @@ def _ask_which(orders: list[dict]) -> str:
     target = next((o for o in active if o.get("cancelable")), active[0])
     word = (target.get("menus") or [target["storeName"]])[0]
     return "\n".join(["어떤 주문을 취소할까요?", *lines, f"예: \"{word} 주문 취소해줘\""])
+
+
+# 앱의 [주문 건에 대한 문의] 버튼이 보내는 질문 (chat_screen.dart 의 _orderQuestion 과 같은 글자)
+ORDER_BUTTON_QUESTION = "진행 중인 내 주문 상태 알려줘"
+
+
+def _active_list(orders: list[dict]) -> str:
+    """진행 중인 주문 안내. 버튼으로 묻는 질문이라 매번 같은 모양으로 나오게 코드가 만듦"""
+    active = [o for o in orders if o["status"] in ACTIVE]
+    if not active:
+        return "지금 진행 중인 주문이 없습니다."
+    lines = []
+    for o in active:
+        view = _order_view(o)
+        line = f"· {_order_name(o)} - {view['status']}"
+        if view.get("ready_at"):
+            line += f" ({view['ready_at'][-5:]} 조리 완료 예정)"
+        elif view.get("arrive_in_minutes") is not None:
+            line += f" (약 {view['arrive_in_minutes']}분 뒤 도착)"
+        lines.append(line)
+    return "\n".join([f"진행 중인 주문이 {len(active)}건 있습니다.", *lines])
 
 
 def _match(o: dict, message: str) -> int:
@@ -367,8 +388,11 @@ def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
         if "취소" in message and _no_target(message) and out.action is None \
                 and len(active) > 1 and any(o.get("cancelable") for o in active):
             out.fixed = _ask_which(active)
+        if message.strip() == ORDER_BUTTON_QUESTION and out.orders is not None:
+            out.fixed = _active_list(out.orders)
         out.done = True
-        out.answer = out.fixed or (answer or "").strip()
+        # LLM 이 줄바꿈을 글자 그대로 \\n 으로 쓸 때가 있어서 진짜 줄바꿈으로 바꿈
+        out.answer = out.fixed or (answer or "").replace("\\n", "\n").strip()
         out.out_of_scope = bool(out_of_scope) and not out.fixed
         out.policy_ids = list(policy_ids or [])
         return {"ok": True}
