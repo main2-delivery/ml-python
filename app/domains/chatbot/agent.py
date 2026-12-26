@@ -5,7 +5,7 @@
 
 읽기 도구 (바로 실행)
   1) search_policy         : 정책 문서 검색 (기존 RAG 를 도구로)
-  2) my_orders             : 내 최근 주문 5개 (취소 가능 여부 포함)
+  2) my_orders             : 내 최근 주문 20개 (취소 가능 여부 포함)
   3) payment_status        : 주문 하나의 결제·환불 내역
   4) my_coupons            : 내 쿠폰함
   5) notification_settings : 지금 알림 설정
@@ -69,6 +69,9 @@ SYSTEM = """너는 배달앱 '띱'의 AI 상담 에이전트다. 도구로 사�
 도구 고르기
 - 띱 이용 방법·정책(취소, 환불, 쿠폰 규칙, 결제, 배달비, 타임딜, 리뷰, 주소, 알림, 채팅 상담, 음성 주문, 장바구니, 계정, 찜) 질문은 search_policy 로 찾은 내용만 근거로 답한다.
 - 내 주문 상태·도착 시간·지난 주문 질문은 my_orders 를 부른다.
+  주문을 알려 줄 때는 주문마다 한 줄씩 "가게 메뉴 (금액) - 상태" 모양으로 쓴다. ready_at 이 있으면 "14:25 완성 예정"처럼 시각도 붙인다.
+  "오늘", "3일치"처럼 기간을 말하면 [지금] 날짜와 ordered_at 을 비교해 그 기간의 주문만 최신순으로 보여 준다 (3일치 = 오늘 포함 최근 3일).
+  주문이 10개를 넘으면 최근 10개만 쓰고, 나머지는 주문내역 화면에서 볼 수 있다고 안내한다.
 - 환불됐는지, 얼마 결제됐는지는 my_orders 로 주문을 확인하고 payment_status(order_id) 를 부른다.
   취소·거절된 내 주문의 환불을 물으면 정책만 보고 "환불돼요"라고 답하지 말고, 반드시 payment_status 로 본 금액과 진행 상황(처리 중/완료)을 말한다.
   정책은 일반 규칙일 뿐이다. 도구로 확인하지 않은 일(예: 쿠폰을 돌려받았는지)을 내 주문에서 이미 일어난 것처럼 말하지 않는다.
@@ -81,13 +84,14 @@ SYSTEM = """너는 배달앱 '띱'의 AI 상담 에이전트다. 도구로 사�
 
 바꾸는 요청
 - 주문을 취소하고 싶다고 하면 my_orders 로 확인한 뒤 propose_cancel(order_id) 를 부른다.
-  취소할 수 있는 주문이 여러 개라 어떤 건지 모르면 propose_cancel 을 부르지 말고 finish 로 어느 가게 주문인지 묻는다.
+  사용자가 말한 가게·메뉴·금액과 맞는 주문을 고른다. 조리 중이라 취소할 수 없는 주문을 말했으면 다른 주문으로 바꾸지 말고 그 주문으로 propose_cancel 을 부른다.
+  진행 중인 주문이 여러 개라 어떤 건지 모르면 propose_cancel 을 부르지 말고 finish 로 어떤 주문인지 묻는다.
 - 알림을 켜거나 끄고 싶다고 하면 notification_settings 로 지금 값을 보고 propose_notification(setting, enabled) 를 부른다.
 - 사용자가 말한 주문(번호·가게)이 my_orders 결과에 없으면 다른 주문으로 바꾸지 말고 "그 주문은 찾을 수 없어요"라고 답한다.
 - 알림이 켜져 있는지 묻기만 하면 지금 상태만 알려 주고 버튼을 만들지 않는다. 바꾸고 싶다고 말했을 때만 propose_notification 을 부른다.
 - 너는 직접 취소·변경하지 않는다. propose_ 도구는 확인 버튼만 만든다.
   그래서 "취소했어요", "껐어요"라고 말하지 않고 "아래 버튼을 누르면 ~돼요"라고 안내한다.
-- propose_ 결과 ok 가 false 면 그 이유를 쉽게 설명한다. 가게가 이미 접수해서 앱에서 취소할 수 없으면 search_policy 로 방법을 찾아 안내한다.
+- propose_ 결과 ok 가 false 면 그 이유를 쉽게 설명한다. 이미 조리 중이면 취소할 수 없고 가게에 문의해야 한다고 안내한다.
 
 끝내기
 - 마지막에는 반드시 finish 를 한 번 부른다. 도구 결과를 보고 답을 다 썼으면 바로 finish 한다.
@@ -103,6 +107,7 @@ SYSTEM = """너는 배달앱 '띱'의 AI 상담 에이전트다. 도구로 사�
 class AgentOut:
     done: bool = False
     answer: str = ""
+    fixed: str = ""                                        # 취소 관련 답은 코드가 만든 문장으로 (있으면 LLM 문장 대신 씀)
     out_of_scope: bool = False
     policy_ids: list[str] = field(default_factory=list)
     action: ChatAction | None = None                       # 확인 버튼 (제안했을 때만)
@@ -124,11 +129,14 @@ def _order_view(o: dict) -> dict:
     view = {
         "order_id": o["orderId"],
         "store": o["storeName"],
+        "menu": o.get("menuSummary"),
         "status": STATUS_TEXT.get(o["status"], o["status"]),
         "ordered_at": _time(o.get("orderedAt")),
         "amount": o.get("totalPrice"),
         "cancelable": o.get("cancelable", False),
     }
+    if len(o.get("menus") or []) > 1:
+        view["all_menus"] = o["menus"]
     if o["status"] == "DELIVERING" and o.get("remainingMinutes") is not None:
         view["arrive_in_minutes"] = o["remainingMinutes"]
     if o["status"] in ("ACCEPTED", "COOKING") and o.get("estimatedReadyAt"):
@@ -147,6 +155,66 @@ CANCEL_FILLER = re.compile(r"[\W_]|주문한|주문|취소|시킨|해주세요|�
 
 def _no_target(message: str) -> bool:
     return len(CANCEL_FILLER.sub("", re.sub(r"\s", "", message))) < 2
+
+
+# 아직 끝나지 않은 주문 (취소할 주문을 되물을 때 보여 줄 대상)
+ACTIVE = ("PENDING", "ACCEPTED", "COOKING", "COOKED", "DELIVERING")
+
+# 취소할 수 없는 이유 (상태별)
+CANCEL_BLOCKED = {
+    "ACCEPTED": "이미 조리 중이라",
+    "COOKING": "이미 조리 중이라",
+    "COOKED": "이미 조리가 끝나서",
+    "DELIVERING": "이미 배달 중이라",
+    "DELIVERED": "이미 배달이 완료되어",
+}
+
+# 메뉴를 말하지 않아도 어느 주문인지 알 수 있는 말
+WHEN_HINT = re.compile(r"방금|최근|마지막|나중|먼저|아까|처음|대기|접수|조리|\d+시|\d+분")
+
+
+def _order_name(o: dict) -> str:
+    """주문 하나를 고객이 알아보는 말로 (예: 스타벅스 명학역점 아메리카노 외 2개 (32,400원))"""
+    menu = f" {o['menuSummary']}" if o.get("menuSummary") else ""
+    return f"{o['storeName']}{menu} ({o.get('totalPrice') or 0:,}원)"
+
+
+def _ask_which(orders: list[dict]) -> str:
+    """진행 중인 주문을 보여 주고 어떤 걸 취소할지 묻는 말. 대화 기록은 AI 에게 안 넘어가서 메뉴 이름으로 다시 말하게 예시를 붙임"""
+    active = [o for o in orders if o["status"] in ACTIVE]
+    lines = [f"· {_order_name(o)} - {STATUS_TEXT.get(o['status'], o['status'])}" for o in active]
+    target = next((o for o in active if o.get("cancelable")), active[0])
+    word = (target.get("menus") or [target["storeName"]])[0]
+    return "\n".join(["어떤 주문을 취소할까요?", *lines, f"예: \"{word} 주문 취소해줘\""])
+
+
+def _match(o: dict, message: str) -> int:
+    """질문에 이 주문의 가게·메뉴 이름이 얼마나 들어 있는지 (겹친 글자 수)"""
+    text = re.sub(r"\s", "", message).lower()
+    words = set()
+    for name in [o["storeName"], *(o.get("menus") or [])]:
+        words.update(w.lower() for w in re.findall(r"[가-힣A-Za-z]{2,}", name))
+    # "교촌"처럼 이름 앞부분만 말해도 인정 (앞에서부터 겹친 길이, 2글자 이상)
+    return sum(next((n for n in range(len(w), 1, -1) if w[:n] in text), 0) for w in words)
+
+
+def _cancel_target(order: dict, orders: list[dict], message: str) -> str:
+    """AI 가 고른 주문이 사용자가 말한 주문이 맞는지. "ok" / "other"(다른 주문을 말함) / "ask"(어느 건지 모름)"""
+    others = [o for o in orders if o["status"] in ACTIVE and o["orderId"] != order["orderId"]]
+    if not others:
+        return "ok"
+    prices = {int(n.replace(",", "")) for n in re.findall(r"(\d[\d,]*)\s*원", message)}
+    if order.get("totalPrice") in prices:
+        return "ok"
+    if any(o.get("totalPrice") in prices for o in others):
+        return "other"
+    mine = _match(order, message)
+    if max(_match(o, message) for o in others) > mine:
+        return "other"
+    same_store = [_match(o, message) for o in others if o["storeName"] == order["storeName"]]
+    if same_store and mine <= max(same_store) and not WHEN_HINT.search(message):
+        return "ask"
+    return "ok"
 
 
 def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
@@ -178,7 +246,7 @@ def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
         return result or [{"note": "관련 정책을 찾지 못함"}]
 
     async def my_orders() -> list[dict]:
-        """로그인한 사용자의 최근 주문 최대 5개 (최신순). 진행 중·배달 완료·취소된 주문 모두 포함.
+        """로그인한 사용자의 최근 주문 최대 20개 (최신순). 진행 중·배달 완료·취소된 주문 모두 포함.
         cancelable 이 true 인 주문(가게 접수 대기)만 앱에서 취소할 수 있다."""
         out.calls.append("my_orders()")
         out.used.add("my_orders")
@@ -232,22 +300,34 @@ def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
         said = [int(n) for n in re.findall(r"(?<![\d,])(\d{3,})(?![\d,]*\s*원)", message)]
         if said and order_id not in said:
             return {"ok": False, "reason": f"사용자가 말한 주문 번호 {said} 와 다른 주문이다. 다른 주문으로 바꾸지 말고, 말한 번호의 주문은 내 주문에 없다고 답한다"}
+        # 사용자가 말한 가게·메뉴·금액이 다른 주문 것이면 거절 (조리 중인 주문을 말했는데 접수 대기 주문에 버튼을 만드는 것 방지)
+        target = "ok" if said else _cancel_target(order, orders, message)
+        if target == "other":
+            return {"ok": False, "reason": "사용자가 말한 주문이 아니다. my_orders 에서 사용자가 말한 가게·메뉴·금액과 맞는 주문을 골라 그 번호로 propose_cancel 을 다시 부른다"}
+        active = [o for o in orders if o["status"] in ACTIVE]
+        unclear = target == "ask" or (len(active) > 1 and not said and _no_target(message))
+        if unclear and any(o.get("cancelable") for o in active):
+            out.action = None
+            out.fixed = _ask_which(orders)
+            return {"ok": False, "reason": "진행 중인 주문이 여러 개라 어떤 주문인지 모른다. propose_cancel 을 다시 부르지 말고, finish 로 어떤 주문을 취소할지 물어본다"}
         if not order.get("cancelable"):
             status = STATUS_TEXT.get(order["status"], order["status"])
+            if order["status"] in CANCEL_BLOCKED:
+                out.fixed = f"{_order_name(order)} 주문은 {CANCEL_BLOCKED[order['status']]} 취소할 수 없습니다. 자세한 내용은 가게에 문의해 주세요."
             return {"ok": False, "reason": f"지금 상태({status})에서는 앱에서 취소할 수 없음. 가게가 접수하기 전(접수 대기)에만 취소 가능"}
         # 취소할 수 있는 주문이 여러 개인데 어느 건지 모르면 버튼을 만들지 않고 되묻게 함
         # (평가 W06: "주문 취소해 줘"에 주문 두 개를 차례로 제안해서 마지막 주문에만 버튼이 붙은 실패를 막음)
         cancel_ids.add(order_id)
-        cancelable = [o for o in orders if o.get("cancelable")]
-        if len(cancel_ids) > 1 or (len(cancelable) > 1 and not said and _no_target(message)):
+        if len(cancel_ids) > 1:
             out.action = None
-            stores = ", ".join(o["storeName"] for o in cancelable)
-            return {"ok": False, "reason": f"취소할 수 있는 주문이 여러 개다 ({stores}). 버튼은 한 번에 하나만 만들 수 있다. "
-                                           "propose_cancel 을 다시 부르지 말고, finish 로 어느 가게 주문을 취소할지 물어본다"}
+            out.fixed = _ask_which(orders)
+            return {"ok": False, "reason": "버튼은 한 번에 하나만 만들 수 있다. "
+                                           "propose_cancel 을 다시 부르지 말고, finish 로 어떤 주문을 취소할지 물어본다"}
         out.used.add("my_orders")
         out.action = ChatAction(type="CANCEL_ORDER", label="주문 취소하기", order_id=order_id)
+        out.fixed = f"{_order_name(order)} 주문을 취소할까요?"
         return {"ok": True, "store": order["storeName"], "amount": order.get("totalPrice"),
-                "next": "버튼이 만들어졌다. finish 로 어느 가게 주문인지와 '아래 버튼을 누르면 취소돼요'를 안내한다"}
+                "next": "버튼이 만들어졌다. finish 로 어느 가게의 어떤 메뉴 주문인지 말하고 '이 주문을 취소할까요?'라고 묻는다"}
 
     async def propose_notification(setting: str, enabled: bool) -> dict:
         """알림 켜기·끄기 확인 버튼을 만든다 (직접 바꾸지 않음).
@@ -282,9 +362,14 @@ def _tools(user_id: int, out: AgentOut, message: str = "") -> list:
             if ended:
                 return {"ok": False, "reason": f"환불 내역을 확인하지 않은 답이다. 사용자가 물은 주문(취소·거절된 주문 {ended} 중 하나)으로 "
                                                "payment_status 를 부르고, 그 결과의 금액과 진행 상황으로 다시 finish 한다"}
+        # "주문 취소하고 싶어"처럼 어느 주문인지 안 말했고 진행 중인 주문이 여러 개면 목록을 보여 주고 묻는다
+        active = [o for o in out.orders or [] if o["status"] in ACTIVE]
+        if "취소" in message and _no_target(message) and out.action is None \
+                and len(active) > 1 and any(o.get("cancelable") for o in active):
+            out.fixed = _ask_which(active)
         out.done = True
-        out.answer = (answer or "").strip()
-        out.out_of_scope = bool(out_of_scope)
+        out.answer = out.fixed or (answer or "").strip()
+        out.out_of_scope = bool(out_of_scope) and not out.fixed
         out.policy_ids = list(policy_ids or [])
         return {"ok": True}
 
@@ -345,6 +430,7 @@ async def _run_with_retry(user_id: int, prompt: str, out: AgentOut, message: str
         models.append(settings.gemini_fallback_model)
     for n, model in enumerate(models):
         out.action = None        # 앞 시도에서 만들다 만 버튼·확인 기록이 새 시도에 남지 않게
+        out.fixed = ""
         out.used.clear()
         tools = _tools(user_id, out, message)
         chat = genai_client().aio.chats.create(model=model, config=_config(tools))
