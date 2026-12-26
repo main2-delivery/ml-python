@@ -21,8 +21,8 @@ MY_ORDERS = "내 주문 정보"
 
 # 주문 상태 코드 → 사람이 읽는 말 (LLM 이 코드를 마음대로 해석하지 않게 미리 바꿔서 넣음)
 STATUS_TEXT = {
-    "PENDING": "가게 접수 대기 중",
-    "ACCEPTED": "가게가 주문을 접수함",
+    "PENDING": "접수 대기 중",
+    "ACCEPTED": "조리 중",
     "COOKING": "조리 중",
     "COOKED": "조리 완료, 배달 출발 대기 중",
     "DELIVERING": "배달 중",
